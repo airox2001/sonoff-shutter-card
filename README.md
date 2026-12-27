@@ -1,0 +1,178 @@
+# Sonoff Shutter Card
+
+[![Release](https://img.shields.io/github/v/release/airox2001/sonoff-shutter-card)](https://github.com/airox2001/sonoff-shutter-card/releases)
+[![License: MIT](https://img.shields.io/github/license/airox2001/sonoff-shutter-card)](LICENSE)
+
+An animated Home Assistant card for **roller shutters driven by Sonoff / eWeLink relays** that only know
+**open, close and stop** (for example a Sonoff Dual R3 in motor mode, a MINI R4M or a ZBCurtain, through the
+[Sonoff integration by AlexxIT](https://github.com/AlexxIT/SonoffLAN) and the eWeLink app).
+These relays often have no position sensor and a state that does not change while the shutter runs, so the card
+**estimates the position from the travel time** you measured, **animates every run** (started from the card,
+from the eWeLink app or from the wall switch) and can **stop at any percentage**. Five styles:
+futuristic, industrial, sport, glass and cyber.
+
+![Sonoff Shutter Card in its five styles](images/styles.png)
+
+*Italiano più sotto ⬇️*
+
+## What it shows
+
+- A **window with the shutter** drawn in the card's style, day or night sky (from `sun.sun`), an arrow while it moves
+- The **position in %**, moving continuously during a run (CSS animation, no fast timers), with an *estimate* tag
+  when it comes from the travel time
+- The state: open, closed, open at X %, opening, closing (with the target, e.g. *Closing → 30%*), unavailable
+- **▲ Open, ■ Stop, ▼ Close** and a **slider** to go to a percentage
+- **Stop at a percentage**: the card sends open or close, then `stop_cover` after the right number of seconds
+- The animation starts **as soon as the card sends a command**: it does not wait for an `opening` / `closing` state
+- Runs started **from outside** are followed too: an `opening` / `closing` state, a change from `closed` to `open`
+  (or from `open` to `closed`) reported by the relay, or a new `current_position` if the integration reports one
+  (the card then uses it to correct itself)
+- **Double tap to confirm** on Open, Close and the slider ("Tap again to confirm", 3 s). **Stop is always immediate**
+- Tap the window or the name for the usual Home Assistant details
+- Unavailable relays, missing entities and service errors are shown on the card, they never break it
+
+![The estimated position during a 22-second run](images/sequence.png)
+
+## The five styles
+
+| `style` | Look |
+|---|---|
+| `futuristic` | Dark navy grid, cyan neon with violet, a scanning light, glowing slats |
+| `industrial` | Brushed metal with rivets, brass buttons, grey steel slats and yellow-black hazard stripes while it moves |
+| `sport` | Carbon fibre, red to orange slanted buttons, racing stripes, italic numbers |
+| `glass` | Frosted glass with white slats, for colourful backgrounds |
+| `cyber` | Purple and magenta synthwave with a horizon grid |
+
+## Installation
+
+**Home Assistant Marketplace (2026.11 and newer):** Settings → Marketplace, search for *Sonoff Shutter Card* and install it.
+If it is not in the catalog yet, use **Add from link** with `https://github.com/airox2001/sonoff-shutter-card` (type: Dashboard).
+
+**HACS (2026.10 and older):** HACS → ⋮ → Custom repositories → `https://github.com/airox2001/sonoff-shutter-card`,
+category **Dashboard**, then install *Sonoff Shutter Card*.
+
+**Manual:** copy `sonoff-shutter-card.js` to `/config/www/`, then in Settings → Dashboards → ⋮ → Resources add
+`/local/sonoff-shutter-card.js` with type **JavaScript module**. Reload the browser.
+
+## Configuration
+
+The card is set up in YAML. In a dashboard: Add card → Manual, then paste:
+
+```yaml
+type: custom:sonoff-shutter-card
+entity: cover.sonoff_1000abcdef
+travel_time_up: 25      # seconds from fully closed to fully open
+travel_time_down: 23    # seconds from fully open to fully closed
+style: futuristic       # futuristic, industrial, sport, glass, cyber
+lang: en                # it (default) or en
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `entity` | required | The `cover.*` entity of the Sonoff / eWeLink shutter relay |
+| `travel_time_up` | `travel_time`, else `travel_time_down`, else `30` | Seconds for a full opening run (0 → 100 %) |
+| `travel_time_down` | `travel_time`, else `travel_time_up` | Seconds for a full closing run (100 → 0 %) |
+| `travel_time` | `30` | One time for both directions, used when the two keys above are missing |
+| `position_by_time` | `true` | Go to a percentage with open/close + stop. Set `false` if the entity really supports `set_cover_position`: the card then sends the position and only animates (covers without `set_cover_position` always use open/close + stop) |
+| `confirm` | `true` | Double tap for Open, Close and the slider. Stop never asks |
+| `style` | `futuristic` | `futuristic`, `industrial`, `sport`, `glass` or `cyber` |
+| `lang` | `it` | Language of the labels: `it` or `en` |
+| `name` | the entity's name | Name shown on the card |
+
+**Measure the travel times** with a stopwatch, from one end to the other, in both directions:
+the estimate is only as good as these numbers.
+
+### Several shutters
+
+```yaml
+type: grid
+columns: 2
+square: false
+cards:
+  - type: custom:sonoff-shutter-card
+    entity: cover.sonoff_living_room
+    name: Living room
+    travel_time_up: 26
+    travel_time_down: 24
+    style: sport
+    lang: en
+  - type: custom:sonoff-shutter-card
+    entity: cover.sonoff_kitchen
+    name: Kitchen
+    travel_time: 22
+    confirm: false
+    style: glass
+    lang: en
+```
+
+### A time-based cover made on the Home Assistant side
+
+```yaml
+type: custom:sonoff-shutter-card
+entity: cover.living_room_time_based
+position_by_time: false
+style: industrial
+lang: en
+```
+
+## Good to know
+
+**The position is an estimate made by the browser.**
+
+- The estimated position is computed and saved **in each browser** (localStorage). Two phones can show different values,
+  and a run the card cannot see (the relay never reports it) is not followed.
+- The stop at a percentage is sent **by the browser that started the run**. If the page is closed or the phone suspends
+  it during the run, the stop can arrive late or never: the relay then runs to the end and the card shows 100 % / 0 %
+  marked *estimate*. If the page is reopened before the time is over, the stop is scheduled again for the time left.
+- An `opening` / `closing` state is always followed. A plain change between `open` and `closed` is taken as a run
+  started from outside only when it comes more than 4 seconds after the card's own last command.
+
+**For serious use, make the shutter time-based on the Home Assistant side**, for example with the
+*Cover Time Based* integration from HACS or a template cover: the position is then computed by the server, the same
+on every device, and automations can use it. Point this card at the new cover with `position_by_time: false`.
+
+**Sonoff / eWeLink relays**
+
+- Set the relay to **motor / shutter mode** (interlock) in the eWeLink app, so open and close can never be on together.
+- Many of these relays report only `open` or `closed` and keep that state while the motor runs: this is normal,
+  and it is why the card relies on the travel time.
+- If the relay itself has a calibrated position (`current_position`), the card uses it and drops the *estimate* tag.
+- The buttons call `cover.open_cover`, `cover.stop_cover` and `cover.close_cover`.
+
+The fonts (Orbitron, Rajdhani) come from Google Fonts. Without internet the card uses the system fonts.
+
+---
+
+## Italiano
+
+Scheda animata per Home Assistant per le **tapparelle comandate da relè Sonoff / eWeLink** che sanno solo
+**aprire, chiudere e fermarsi** (per esempio Dual R3 in modalità motore, MINI R4M, ZBCurtain, con l'integrazione Sonoff
+di AlexxIT). Questi relè spesso non hanno la posizione e non cambiano stato mentre la tapparella si muove: la scheda
+**stima la posizione dai tempi di corsa** misurati, **anima ogni corsa** (dalla scheda, dall'app eWeLink o dal pulsante a muro)
+e può **fermarsi a qualsiasi percentuale**. Cinque stili: futuristico, industriale, sport, vetro e cyber.
+
+**Installazione:** Impostazioni → Marketplace, cerca *Sonoff Shutter Card* e installala.
+Se non c'è ancora, aggiungila da link (**Add from link**) con `https://github.com/airox2001/sonoff-shutter-card` (tipo: Dashboard).
+Con HACS (Home Assistant 2026.10 e precedenti): HACS → ⋮ → Repository personalizzati, stesso link, categoria **Dashboard**.
+
+**Configurazione:** nella dashboard Aggiungi scheda → Manuale, poi incolla:
+
+```yaml
+type: custom:sonoff-shutter-card
+entity: cover.sonoff_1000abcdef
+travel_time_up: 25      # secondi da tutta chiusa a tutta aperta
+travel_time_down: 23    # secondi da tutta aperta a tutta chiusa
+style: futuristic
+```
+
+Le scritte sono in italiano; con `lang: en` diventano in inglese.
+Misura i tempi con un cronometro, in tutte e due le direzioni. Il tasto Stop è sempre immediato; Apri, Chiudi e il cursore
+chiedono un secondo tocco (`confirm: false` per toglierlo).
+
+**Attenzione:** la posizione è una stima fatta dal browser, salvata in ogni dispositivo, e lo stop a percentuale lo manda
+il browser che ha avviato la corsa: se la pagina si chiude, la tapparella va fino in fondo. Per un uso serio crea in Home Assistant
+una cover a tempo (per esempio l'integrazione *Cover Time Based* da HACS) e usala con `position_by_time: false`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
