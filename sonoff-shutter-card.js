@@ -3,7 +3,7 @@
    The card estimates the position from travel_time_up / travel_time_down, animates every run (started by the card
    or from outside: eWeLink app, wall switch) and stops at a percentage with open/close + stop after N seconds.
    Styles: futuristic, industrial, sport, glass, cyber. */
-const SSC_VERSION = "0.1.0";
+const SSC_VERSION = "0.1.1";
 const SSC_TAG = 'sonoff-shutter-card';
 (()=>{ if(!document.getElementById('hac-font-2')&&!document.getElementById('apc-font')){ const l=document.createElement('link'); l.id='hac-font-2'; l.rel='stylesheet'; l.href='https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@500;700&family=Righteous&display=swap'; document.head.appendChild(l); }
   try{ CSS.registerProperty({name:'--ssc-p',syntax:'<integer>',inherits:true,initialValue:'0'}); }catch(e){}
@@ -34,6 +34,7 @@ const SSC_STYLES = {
     border:'1px solid #FF2BD688',radius:'16px',frame:'#FF2BD6',slat:'#2b0a4a',slatLine:'#FF2BD6',slatOp:.92,btn:'neon'}
 };
 const sscEsc=s=>String(s==null?'':s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const sscOwn=(o,k)=>typeof k==='string'&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:null; // config keys -> only real table entries
 const sscNum=v=>{ const n=Number(v); return v!=null&&v!==''&&isFinite(n)?n:null; };
 const sscClamp=v=>Math.max(0,Math.min(100,v));
 
@@ -48,7 +49,9 @@ class SonoffShutterCard extends HTMLElement {
     this._lk=SSC_TAG+':'+c.entity;
     if(this._lkL!==this._lk){ this._lkL=this._lk; this._ps=undefined; this._lr=undefined; this._unsure=false; this._pend=null; clearTimeout(this._pt);
       let s=null; try{ s=JSON.parse(localStorage.getItem(this._lk)||'null'); }catch(e){}
-      this._est=s&&sscNum(s.p)!=null?sscClamp(s.p):null; this._m=this._timed&&s&&s.m&&s.m.t0?s.m:null;
+      this._est=s&&sscNum(s.p)!=null?sscClamp(sscNum(s.p)):null;
+      const sm=s&&s.m; this._m=this._timed&&sm&&sscNum(sm.t0)!=null&&sscNum(sm.p0)!=null&&sscNum(sm.tg)!=null&&(sm.d===1||sm.d===-1)
+        ?{d:sm.d,p0:sscClamp(sscNum(sm.p0)),t0:sscNum(sm.t0),tg:sscClamp(sscNum(sm.tg)),id:sscNum(sm.id)||sscNum(sm.t0),s:sm.s?1:0}:null; // only numbers from storage
       const m=this._m; // a timed move to an intermediate target whose stop is sent by the card
       if(m&&m.s&&m.tg>0&&m.tg<100){
         if(this._now()>=this._end(m)){ this._m=null; this._est=m.d>0?100:0; this._unsure=true; this._save(); } // page was closed: no stop was sent, the relay ran to the end
@@ -148,7 +151,7 @@ class SonoffShutterCard extends HTMLElement {
   }
   set hass(h){
     this._h=h; if(!this.c) return; const c=this.c, st=h.states[c.entity];
-    const T=SSC_T[c.lang]||SSC_T.it, S=SSC_STYLES[c.style]||SSC_STYLES.futuristic;
+    const T=sscOwn(SSC_T,c.lang)||SSC_T.it, S=sscOwn(SSC_STYLES,c.style)||SSC_STYLES.futuristic;
     const state=st?st.state:'unavailable', na=state==='unavailable'||state==='unknown';
     if(st) this._sync(st);
     if(na&&this._pend) this._clrPend();
@@ -165,14 +168,14 @@ class SonoffShutterCard extends HTMLElement {
     let an='', durS=0, delS=0, from=pos, to=pos;
     if(live){ durS=Math.abs(m.tg-m.p0)/100*(m.d>0?this._tu:this._td); delS=(this._now()-m.t0)/1000; from=m.p0; to=m.tg; an=`${durS.toFixed(2)}s linear -${delS.toFixed(2)}s 1 forwards`; }
     const label=err?'⚠ '+T.err+': '+err:na?T.unavailable:moving?T[dir]+(live&&m.tg>0&&m.tg<100?' → '+Math.round(m.tg)+'%':''):pos<=0?T.closed:pos>=100?T.open:T.partial+' '+Math.round(pos)+'%';
-    const acc=S.acc, sv=pend&&pend.a==='set'?pend.v:Math.round(pos);
+    const acc=S.acc, sv=Math.round(Number(pend&&pend.a==='set'?pend.v:pos))||0;
     const btnCss={
       neon:`border:1.5px solid ${acc};color:${acc};background:${acc}14;box-shadow:0 0 10px ${acc}55,inset 0 0 10px ${acc}22;border-radius:10px`,
       metal:`border:2px solid #1a1a1a;color:#1a1a1a;background:linear-gradient(#f0d27a,#b88a2a);box-shadow:inset 0 1px 0 #fff8,0 2px 0 #000a;border-radius:6px`,
       sport:`border:none;color:#fff;background:linear-gradient(135deg,${acc},${S.acc2});transform:skewX(-12deg);border-radius:4px;box-shadow:0 0 12px ${acc}66`,
       glass:`border:1px solid #ffffff66;color:#fff;background:#ffffff26;backdrop-filter:blur(8px);border-radius:14px`
     }[S.btn];
-    const btn=(a,ic,t)=>`<button class="b${pend&&pend.a===a?' pd':''}${live&&((a==='up'&&m.d>0)||(a==='down'&&m.d<0))?' on':''}" data-a="${a}" title="${t}" ${na?'disabled':''}>${ic}</button>`;
+    const btn=(a,ic,t)=>`<button class="b${pend&&pend.a===a?' pd':''}${live&&((a==='up'&&m.d>0)||(a==='down'&&m.d<0))?' on':''}" data-a="${sscEsc(a)}" title="${sscEsc(t)}" ${na?'disabled':''}>${ic}</button>`;
     const trk=c.style==='industrial'?'#1a1a1a':'#ffffff22';
     this.shadowRoot.innerHTML=`<style>
       ha-card{display:block;position:relative;overflow:hidden;padding:14px;color:${S.txt};font-family:${S.font};background:${S.bg};border:${S.border};border-radius:${S.radius};
@@ -213,10 +216,10 @@ class SonoffShutterCard extends HTMLElement {
       @keyframes tw{50%{opacity:.2}} .star{animation:tw 2.5s ease-in-out infinite}
     </style><ha-card><span class="hz"></span>
       <div class="row"><div class="art">${this.win(S,pos,night,moving,dir,live?{from,to}:null)}</div>
-      <div class="info"><div class="nm">${sscEsc(name)}</div><div class="pc">${na?'—':`<span id="pv"${live?' class="an"':''}>${live?'':Math.round(pos)}</span><small>%</small>${this._timed&&(this._lr==null||this._unsure)?`<span class="es">${T.est}</span>`:''}`}</div>
+      <div class="info"><div class="nm">${sscEsc(name)}</div><div class="pc">${na?'—':`<span id="pv"${live?' class="an"':''}>${live?'':Math.round(pos)}</span><small>%</small>${this._timed&&(this._lr==null||this._unsure)?`<span class="es">${sscEsc(T.est)}</span>`:''}`}</div>
         <div class="lb ${err?'er':moving&&!na?'mv':''}" title="${sscEsc(label)}">${sscEsc(label)}</div>
         <div class="bts">${btn('up','▲',T.up)}${btn('stop','■',T.stop)}${btn('down','▼',T.down)}</div></div></div>
-      ${pend?`<button class="cf" data-a="cf"${na?' disabled':''}>${T.confirm}${pend.a==='set'?' · '+Math.round(pend.v)+'%':''}</button>`:''}
+      ${pend?`<button class="cf" data-a="cf"${na?' disabled':''}>${sscEsc(T.confirm)}${pend.a==='set'?' · '+Math.round(Number(pend.v))+'%':''}</button>`:''}
       <input type="range" min="0" max="100" step="1" value="${sv}"${live&&!pend?' class="an"':''} ${na?'disabled':''}>
     </ha-card>`;
   }
