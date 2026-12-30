@@ -27,9 +27,11 @@ futuristic, industrial, sport, glass and cyber.
 - Runs started **from outside** are followed too: an `opening` / `closing` state, a change from `closed` to `open`
   (or from `open` to `closed`) reported by the relay, or a new `current_position` if the integration reports one
   (the card then uses it to correct itself)
-- **Double tap to confirm** on Open, Close and the slider ("Tap again to confirm", 3 s). **Stop is always immediate**
+- **Double tap to confirm** on Open, Close and the slider ("Tap again to confirm", 3 s). The first tap stores the exact command;
+  if the shutter changes state in the meantime the confirmation is cancelled and nothing is sent. **Stop is always immediate**
 - Tap the window or the name for the usual Home Assistant details
-- Unavailable relays, missing entities and service errors are shown on the card, they never break it
+- Unavailable relays and service errors are shown on the card, they never break it; a wrong or renamed `entity`
+  shows **Entity not found: `<id>`** and the card recovers by itself when the entity appears
 
 ![The estimated position during a 22-second run](images/sequence.png)
 
@@ -45,11 +47,10 @@ futuristic, industrial, sport, glass and cyber.
 
 ## Installation
 
-**Home Assistant Marketplace (2026.11 and newer):** Settings → Marketplace, search for *Sonoff Shutter Card* and install it.
-If it is not in the catalog yet, use **Add from link** with `https://github.com/airox2001/sonoff-shutter-card` (type: Dashboard).
+Search for **Sonoff Shutter Card** in HACS / Marketplace and install it:
 
-**HACS (2026.10 and older):** HACS → ⋮ → Custom repositories → `https://github.com/airox2001/sonoff-shutter-card`,
-category **Dashboard**, then install *Sonoff Shutter Card*.
+- **Home Assistant Marketplace (2026.11 and newer):** Settings → Marketplace, search for *Sonoff Shutter Card* and install it.
+- **HACS (2026.10 and older):** open HACS, search for *Sonoff Shutter Card* and download it.
 
 **Manual:** copy `sonoff-shutter-card.js` to `/config/www/`, then in Settings → Dashboards → ⋮ → Resources add
 `/local/sonoff-shutter-card.js` with type **JavaScript module**. Reload the browser.
@@ -151,9 +152,8 @@ di AlexxIT). Questi relè spesso non hanno la posizione e non cambiano stato men
 **stima la posizione dai tempi di corsa** misurati, **anima ogni corsa** (dalla scheda, dall'app eWeLink o dal pulsante a muro)
 e può **fermarsi a qualsiasi percentuale**. Cinque stili: futuristico, industriale, sport, vetro e cyber.
 
-**Installazione:** Impostazioni → Marketplace, cerca *Sonoff Shutter Card* e installala.
-Se non c'è ancora, aggiungila da link (**Add from link**) con `https://github.com/airox2001/sonoff-shutter-card` (tipo: Dashboard).
-Con HACS (Home Assistant 2026.10 e precedenti): HACS → ⋮ → Repository personalizzati, stesso link, categoria **Dashboard**.
+**Installazione:** cerca **Sonoff Shutter Card** in HACS / Marketplace e installala
+(Impostazioni → Marketplace da Home Assistant 2026.11; con HACS, nelle versioni precedenti, apri HACS e cercala).
 
 **Configurazione:** nella dashboard Aggiungi scheda → Manuale, poi incolla:
 
@@ -167,7 +167,8 @@ style: futuristic
 
 Le scritte sono in italiano; con `lang: en` diventano in inglese.
 Misura i tempi con un cronometro, in tutte e due le direzioni. Il tasto Stop è sempre immediato; Apri, Chiudi e il cursore
-chiedono un secondo tocco (`confirm: false` per toglierlo).
+chiedono un secondo tocco entro 3 secondi (`confirm: false` per toglierlo); se nel frattempo la tapparella cambia stato
+la conferma si annulla e non parte nulla. Se l'entità non esiste la scheda scrive «Entità non trovata: `<id>`».
 
 **Attenzione:** la posizione è una stima fatta dal browser, salvata in ogni dispositivo, e lo stop a percentuale lo manda
 il browser che ha avviato la corsa: se la pagina si chiude, la tapparella va fino in fondo. Per un uso serio crea in Home Assistant

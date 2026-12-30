@@ -3,7 +3,7 @@
    The card estimates the position from travel_time_up / travel_time_down, animates every run (started by the card
    or from outside: eWeLink app, wall switch) and stops at a percentage with open/close + stop after N seconds.
    Styles: futuristic, industrial, sport, glass, cyber. */
-const SSC_VERSION = "0.1.2";
+const SSC_VERSION = "0.1.3";
 const SSC_TAG = 'sonoff-shutter-card';
 // Fonts embedded in the file (no network request): Orbitron (variable, 400-900), Rajdhani 500/700 and Righteous 400, latin subset, woff2 as served by Google Fonts.
 // Orbitron: Copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron), Reserved Font Name "Orbitron".
@@ -20,8 +20,8 @@ const SSC_TAG = 'sonoff-shutter-card';
   try{ CSS.registerProperty({name:'--ssc-p',syntax:'<integer>',inherits:true,initialValue:'0'}); }catch(e){}
   try{ CSS.registerProperty({name:'--ssc-f',syntax:'<percentage>',inherits:true,initialValue:'0%'}); }catch(e){} })();
 const SSC_T = {
-  it:{open:'Aperta',closed:'Chiusa',opening:'In apertura',closing:'In chiusura',partial:'Aperta al',unavailable:'Non disponibile',up:'Apri',stop:'Stop',down:'Chiudi',confirm:'Tocca di nuovo per confermare',est:'stima',err:'Errore'},
-  en:{open:'Open',closed:'Closed',opening:'Opening',closing:'Closing',partial:'Open at',unavailable:'Unavailable',up:'Open',stop:'Stop',down:'Close',confirm:'Tap again to confirm',est:'estimate',err:'Error'}
+  it:{open:'Aperta',closed:'Chiusa',opening:'In apertura',closing:'In chiusura',partial:'Aperta al',unavailable:'Non disponibile',up:'Apri',stop:'Stop',down:'Chiudi',confirm:'Tocca di nuovo per confermare',est:'stima',err:'Errore',nf:'Entità non trovata'},
+  en:{open:'Open',closed:'Closed',opening:'Opening',closing:'Closing',partial:'Open at',unavailable:'Unavailable',up:'Open',stop:'Stop',down:'Close',confirm:'Tap again to confirm',est:'estimate',err:'Error',nf:'Entity not found'}
 };
 const SSC_STYLES = {
   futuristic:{acc:'#00E5FF',acc2:'#C77DFF',txt:'#dff8ff',font:'Orbitron,"Segoe UI",monospace',num:'Orbitron,"Segoe UI",monospace',
@@ -50,7 +50,7 @@ const sscNum=v=>{ const n=Number(v); return v!=null&&v!==''&&isFinite(n)?n:null;
 const sscClamp=v=>Math.max(0,Math.min(100,v));
 
 class SonoffShutterCard extends HTMLElement {
-  static getStubConfig(h){ const ks=h?Object.keys(h.states).filter(k=>k.startsWith('cover.')):[]; const e=ks.find(k=>/sonoff|ewelink/i.test(k))||ks[0]; return {entity:e||'cover.sonoff_shutter',style:'futuristic',travel_time_up:25,travel_time_down:23}; }
+  static getStubConfig(h){ const ks=h?Object.keys(h.states).filter(k=>k.startsWith('cover.')):[]; const e=ks.find(k=>/sonoff|ewelink/i.test(k))||ks[0]; return {entity:e||'cover.sonoff_shutter'}; }
   setConfig(c){
     if(!c||!c.entity) throw new Error(SSC_TAG+': "entity" is required (a cover.* entity of a Sonoff / eWeLink shutter relay)');
     this.c=Object.assign({lang:'it',style:'futuristic',position_by_time:true,confirm:true},c);
@@ -69,6 +69,7 @@ class SonoffShutterCard extends HTMLElement {
         else this._armStop(m); } }
     if(!this.shadowRoot){ this.attachShadow({mode:'open'});
       const R=this.shadowRoot;
+      R.addEventListener('keydown',e=>{ if(e.repeat&&(e.key==='Enter'||e.key===' ')) e.preventDefault(); }); // held Enter/Space never confirms
       R.addEventListener('click',e=>{ const b=e.target.closest('[data-a]');
         if(!b){ if(e.target.closest('.art,.nm')){ const ev=new Event('hass-more-info',{bubbles:true,composed:true}); ev.detail={entityId:this.c.entity}; this.dispatchEvent(ev);} return; }
         e.stopPropagation(); if(b.disabled) return; this._tap(b.dataset.a); });
@@ -111,6 +112,7 @@ class SonoffShutterCard extends HTMLElement {
       if(cur) this._finish(m.tg);
       if(same) this._rr(); },Math.max(0,this._end(m)-this._now())); }
   _clrPend(){ this._pend=null; clearTimeout(this._pt); }
+  _snap(st){ return st?st.state+'@'+st.last_changed:''; }   // the entity state a pending confirmation depends on
   _tap(a,v){
     if(!this._h) return;
     if(a==='cf'&&!this._pend) return;                     // stale confirm button: ignore
@@ -118,8 +120,9 @@ class SonoffShutterCard extends HTMLElement {
     if(!st||st.state==='unavailable'||st.state==='unknown'){ this._clrPend(); return this._rr(); }
     if(a==='stop'){ this._clrPend(); this._do('stop'); return this._rr(); }   // stop: always immediate, cancels any pending confirm
     if(this.c.confirm!==false){ const p=this._pend;
-      if(a==='cf'||(p&&p.a===a&&a!=='set')){ a=p.a; v=p.v; this._clrPend(); }
-      else { this._pend={a,v}; clearTimeout(this._pt); this._pt=setTimeout(()=>{ this._pend=null; this._rr(); },3000); return this._rr(); } }
+      if(a==='cf'||(p&&p.a===a&&a!=='set')){ a=p.a; v=p.v; this._clrPend();
+        if(p.e!==this.c.entity||p.s!==this._snap(st)) return this._rr(); }   // state changed since the first tap: send nothing
+      else { this._pend={a,v,e:this.c.entity,s:this._snap(st)}; clearTimeout(this._pt); this._pt=setTimeout(()=>{ this._pend=null; this._rr(); },3000); return this._rr(); } }
     else if(a==='cf') return;
     this._do(a,v); this._rr();
   }
@@ -164,8 +167,12 @@ class SonoffShutterCard extends HTMLElement {
     this._h=h; if(!this.c) return; const c=this.c, st=h.states[c.entity];
     const T=sscOwn(SSC_T,c.lang)||SSC_T.it, S=sscOwn(SSC_STYLES,c.style)||SSC_STYLES.futuristic;
     const state=st?st.state:'unavailable', na=state==='unavailable'||state==='unknown';
-    if(st) this._sync(st);
-    if(na&&this._pend) this._clrPend();
+    if(this._pend&&(na||this._pend.e!==c.entity||this._pend.s!==this._snap(st))) this._clrPend(); // any state change cancels the confirmation
+    if(!st){ // main entity not found (typo, renamed): say so, recover by itself when it appears
+      const k='nf|'+c.entity+'|'+c.style+'|'+c.lang; if(k===this._k) return; this._k=k;
+      this.shadowRoot.innerHTML=`<ha-card style="display:block;padding:16px;color:${S.txt};font-family:${S.font};background:${S.bg};border:${S.border};border-radius:${S.radius};word-break:break-all">⚠ ${sscEsc(T.nf)}: ${sscEsc(c.entity)}</ha-card>`;
+      return; }
+    this._sync(st);
     const m=this._m, live=!!m, pos=this._cur();
     const moving=live||state==='opening'||state==='closing';
     const dir=live?(m.d>0?'opening':'closing'):state;
