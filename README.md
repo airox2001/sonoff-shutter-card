@@ -139,7 +139,7 @@ on every device, and automations can use it. Point this card at the new cover wi
 - If the relay itself has a calibrated position (`current_position`), the card uses it and drops the *estimate* tag.
 - The buttons call `cover.open_cover`, `cover.stop_cover` and `cover.close_cover`.
 
-The fonts (Orbitron, Rajdhani) come from Google Fonts. Without internet the card uses the system fonts.
+The fonts (Orbitron and Rajdhani) are built into the card: it works offline, see [Fonts](#fonts).
 
 ---
 
@@ -173,6 +173,11 @@ chiedono un secondo tocco (`confirm: false` per toglierlo).
 il browser che ha avviato la corsa: se la pagina si chiude, la tapparella va fino in fondo. Per un uso serio crea in Home Assistant
 una cover a tempo (per esempio l'integrazione *Cover Time Based* da HACS) e usala con `position_by_time: false`.
 
+## Fonts
+
+The card works fully offline: it makes no request to Google Fonts or any other server.
+The Orbitron, Rajdhani and Righteous fonts (latin subset) are embedded in `sonoff-shutter-card.js` (Righteous is not used by this card: the font block is shared, byte for byte, with the other cards of the same family, so it is loaded only once). They are licensed under the SIL Open Font License 1.1, see [OFL.txt](OFL.txt).
+
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT (code), see [LICENSE](LICENSE). The embedded fonts: SIL Open Font License 1.1, see [OFL.txt](OFL.txt).
