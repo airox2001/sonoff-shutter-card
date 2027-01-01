@@ -2,8 +2,9 @@
    (Sonoff integration by AlexxIT: Dual R3 in motor mode, MINI R4M, ZBCurtain...) that only have open / close / stop.
    The card estimates the position from travel_time_up / travel_time_down, animates every run (started by the card
    or from outside: eWeLink app, wall switch) and stops at a percentage with open/close + stop after N seconds.
-   Styles: futuristic, industrial, sport, glass, cyber. */
-const SSC_VERSION = "0.1.3";
+   Styles: futuristic, industrial, sport, glass, cyber. window_type: shutter (roller shutter, default) or tilt
+   (motorised tilt window / vasistas: the sash tilts in proportion to the percentage; idea by @ciro80, issue #1). */
+const SSC_VERSION = "0.2.0";
 const SSC_TAG = 'sonoff-shutter-card';
 // Fonts embedded in the file (no network request): Orbitron (variable, 400-900), Rajdhani 500/700 and Righteous 400, latin subset, woff2 as served by Google Fonts.
 // Orbitron: Copyright 2018 The Orbitron Project Authors (https://github.com/theleagueof/orbitron), Reserved Font Name "Orbitron".
@@ -57,6 +58,7 @@ class SonoffShutterCard extends HTMLElement {
     const up=sscNum(c.travel_time_up!=null?c.travel_time_up:c.travel_time), dn=sscNum(c.travel_time_down!=null?c.travel_time_down:c.travel_time);
     this._tu=up>0?up:(dn>0?dn:30); this._td=dn>0?dn:this._tu;          // seconds for a full run 0->100 / 100->0 (default 30 s)
     this._timed=true;                                                  // this card is dedicated to time-based relays
+    this._wt=c.window_type==='tilt'?'tilt':'shutter';                 // unknown values -> shutter (the 0.1.x look)
     this._lk=SSC_TAG+':'+c.entity;
     if(this._lkL!==this._lk){ this._lkL=this._lk; this._ps=undefined; this._lr=undefined; this._unsure=false; this._pend=null; clearTimeout(this._pt);
       let s=null; try{ s=JSON.parse(localStorage.getItem(this._lk)||'null'); }catch(e){}
@@ -80,8 +82,10 @@ class SonoffShutterCard extends HTMLElement {
   }
   getCardSize(){ return 3; }
   getGridOptions(){ return {columns:6, rows:'auto'}; }
-  connectedCallback(){ if(this._h) { this._k=null; this.hass=this._h; } }
-  disconnectedCallback(){ clearInterval(this._iv); this._iv=null; clearTimeout(this._pt); this._pend=null; clearTimeout(this._et); this._err=null;
+  connectedCallback(){ if(!this._vis){ this._vis=()=>{ if(document.visibilityState==='visible'&&this._m) this._rr(); }; } // back from background (iOS): redraw a running move at its real position
+    document.addEventListener('visibilitychange',this._vis);
+    if(this._h) { this._k=null; this.hass=this._h; } }
+  disconnectedCallback(){ if(this._vis) document.removeEventListener('visibilitychange',this._vis); clearInterval(this._iv); this._iv=null; clearTimeout(this._pt); this._pend=null; clearTimeout(this._et); this._err=null;
     /* this._stopT (the stop sent after a timed move) is deliberately kept: it ends a move already
        running on the relay, so it must fire even if the user leaves the view meanwhile. */ }
   _now(){ return Date.now(); }
@@ -170,7 +174,7 @@ class SonoffShutterCard extends HTMLElement {
     if(this._pend&&(na||this._pend.e!==c.entity||this._pend.s!==this._snap(st))) this._clrPend(); // any state change cancels the confirmation
     if(!st){ // main entity not found (typo, renamed): say so, recover by itself when it appears
       const k='nf|'+c.entity+'|'+c.style+'|'+c.lang; if(k===this._k) return; this._k=k;
-      this.shadowRoot.innerHTML=`<ha-card style="display:block;padding:16px;color:${S.txt};font-family:${S.font};background:${S.bg};border:${S.border};border-radius:${S.radius};word-break:break-all">⚠ ${sscEsc(T.nf)}: ${sscEsc(c.entity)}</ha-card>`;
+      this.shadowRoot.innerHTML=`<ha-card style="${sscEsc(`display:block;padding:16px;color:${S.txt};font-family:${S.font};background:${S.bg};border:${S.border};border-radius:${S.radius};word-break:break-all`)}">⚠ ${sscEsc(T.nf)}: ${sscEsc(c.entity)}</ha-card>`;
       return; }
     this._sync(st);
     const m=this._m, live=!!m, pos=this._cur();
@@ -179,13 +183,14 @@ class SonoffShutterCard extends HTMLElement {
     const night=!!(h.states['sun.sun']&&h.states['sun.sun'].state==='below_horizon');
     const name=c.name||(st&&st.attributes.friendly_name)||c.entity;
     const pend=this._pend, err=this._err;
-    const k=[err,this._unsure,state,live?[m.d,m.p0,m.t0,m.tg].join(','):Math.round(pos),night,name,c.style,c.lang,pend?pend.a+pend.v:''].join('|');
+    const k=[err,this._unsure,state,live?[m.d,m.p0,m.t0,m.tg].join(','):Math.round(pos),night,name,c.style,c.lang,pend?pend.a+pend.v:'',this._wt].join('|');
     if(live&&!this._iv) this._iv=setInterval(()=>this._tick(),1000);
     if(k===this._k) return; this._k=k;
     // animation of a time-based move: from the position at t0 to the target, started in the past (negative delay)
     let an='', durS=0, delS=0, from=pos, to=pos;
     if(live){ durS=Math.abs(m.tg-m.p0)/100*(m.d>0?this._tu:this._td); delS=(this._now()-m.t0)/1000; from=m.p0; to=m.tg; an=`${durS.toFixed(2)}s linear -${delS.toFixed(2)}s 1 forwards`; }
     const label=err?'⚠ '+T.err+': '+err:na?T.unavailable:moving?T[dir]+(live&&m.tg>0&&m.tg<100?' → '+Math.round(m.tg)+'%':''):pos<=0?T.closed:pos>=100?T.open:T.partial+' '+Math.round(pos)+'%';
+    const tilt=this._wt==='tilt', vu=tilt?dir==='closing':dir==='opening'; // vu: the drawing moves up
     const acc=S.acc, sv=Math.round(Number(pend&&pend.a==='set'?pend.v:pos))||0;
     const btnCss={
       neon:`border:1.5px solid ${acc};color:${acc};background:${acc}14;box-shadow:0 0 10px ${acc}55,inset 0 0 10px ${acc}22;border-radius:10px`,
@@ -228,20 +233,22 @@ class SonoffShutterCard extends HTMLElement {
       @keyframes pf{from{--ssc-f:${Math.round(from)}%}to{--ssc-f:${Math.round(to)}%}}
       @keyframes sl{from{transform:translateY(${(-1.06*from).toFixed(2)}px)}to{transform:translateY(${(-1.06*to).toFixed(2)}px)}}
       .sl.an{animation:sl ${an}}
-      @keyframes sh{0%,100%{transform:translateY(0)}50%{transform:translateY(${dir==='opening'?-1.2:1.2}px)}}
-      @keyframes ar{0%{opacity:0;transform:translateY(${dir==='opening'?6:-6}px)}50%{opacity:1}100%{opacity:0;transform:translateY(${dir==='opening'?-6:6}px)}}
+      @keyframes sh{0%,100%{transform:translateY(0)}50%{transform:translateY(${vu?-1.2:1.2}px)}}
+      @keyframes ar{0%{opacity:0;transform:translateY(${vu?6:-6}px)}50%{opacity:1}100%{opacity:0;transform:translateY(${vu?-6:6}px)}}
       .mvg{animation:sh .5s ease-in-out infinite} .arw{animation:ar 1s linear infinite}
       @keyframes tw{50%{opacity:.2}} .star{animation:tw 2.5s ease-in-out infinite}
     </style><ha-card><span class="hz"></span>
       <div class="row"><div class="art">${this.win(S,pos,night,moving,dir,live?{from,to}:null)}</div>
       <div class="info"><div class="nm">${sscEsc(name)}</div><div class="pc">${na?'—':`<span id="pv"${live?' class="an"':''}>${live?'':Math.round(pos)}</span><small>%</small>${this._timed&&(this._lr==null||this._unsure)?`<span class="es">${sscEsc(T.est)}</span>`:''}`}</div>
         <div class="lb ${err?'er':moving&&!na?'mv':''}" title="${sscEsc(label)}">${sscEsc(label)}</div>
-        <div class="bts">${btn('up','▲',T.up)}${btn('stop','■',T.stop)}${btn('down','▼',T.down)}</div></div></div>
+        <div class="bts">${btn('up',tilt?'▼':'▲',T.up)}${btn('stop','■',T.stop)}${btn('down',tilt?'▲':'▼',T.down)}</div></div></div>
       ${pend?`<button class="cf" data-a="cf"${na?' disabled':''}>${sscEsc(T.confirm)}${pend.a==='set'?' · '+Math.round(Number(pend.v))+'%':''}</button>`:''}
       <input type="range" min="0" max="100" step="1" value="${sv}"${live&&!pend?' class="an"':''} ${na?'disabled':''}>
     </ha-card>`;
+    if(tilt&&live){ const sv=this.shadowRoot.querySelector('.art svg'); if(sv&&sv.setCurrentTime) sv.setCurrentTime(0); } // WebKit: SVG clock from 0, so the negative begin of the SMIL sash is exact
   }
   win(S,pos,night,moving,dir,anim){
+    if(this._wt==='tilt') return this.winTilt(S,pos,night,moving,dir,anim);
     const gx=16, gy=18, gw=88, gh=106, off=gh*pos/100;
     const sky=night?['#0b1030','#26305e']:['#4aa3ff','#bfe3ff'];
     let stars=''; if(night) [[30,30],[52,24],[80,36],[94,28],[40,50],[70,46]].forEach(([x,y],i)=>stars+=`<circle cx="${x}" cy="${y}" r=".9" fill="#fff" class="star" style="animation-delay:-${i*.4}s"/>`);
@@ -262,8 +269,50 @@ class SonoffShutterCard extends HTMLElement {
       <rect x="6" y="4" width="108" height="14" rx="3" fill="${S.btn==='glass'?'#ffffff55':S.slat}" stroke="${S.frame}" stroke-width="1.5"/>
       <rect x="4" y="124" width="112" height="6" rx="2" fill="${S.frame}" opacity=".8"/></svg>`;
   }
+  winTilt(S,pos,night,moving,dir,anim){ // tilt window (vasistas): hinged at the bottom, the top of the sash comes down and towards the room
+    const ox=16, oy=14, ow=88, oh=110, by=oy+oh, neon=S.btn==='neon', gl=S.btn==='glass';
+    const sky=night?['#0b1030','#26305e']:['#4aa3ff','#bfe3ff'];
+    const g=p=>{ p=sscClamp(Number(p)||0); const ty=oy+p*.4, dx=p*.07, th=p*.06, l=ox-dx, r=ox+ow+dx, f=v=>v.toFixed(1); // linear in p: SMIL interpolates it exactly
+      return {sash:`${f(l)},${f(ty)} ${f(r)},${f(ty)} ${ox+ow},${by} ${ox},${by}`,
+        pane:`${f(l+5.5)},${f(ty+5)} ${f(r-5.5)},${f(ty+5)} ${ox+ow-5},${by-5} ${ox+5},${by-5}`,
+        top:`${f(l)},${f(ty)} ${f(r)},${f(ty)} ${f(r-2*th/6)},${f(ty-th)} ${f(l+2*th/6)},${f(ty-th)}`,
+        gap:`${ox},${oy} ${ox+ow},${oy} ${f(r)},${f(ty)} ${f(l)},${f(ty)}`,
+        l:f(l), r:f(r), ty:f(ty), hx:f(60-9), hy:f(ty+1.2), g1x:f(l+16), g1y:f(ty+14), g2x:f(l+30), g2y:f(ty+30)}; };
+    const cur=g(pos), A=anim?g(anim.from):cur, B=anim?g(anim.to):cur;
+    let tm=''; if(anim&&this._m){ const m=this._m, T=m.d>0?this._tu:this._td;
+      tm=`dur="${Math.max(.01,Math.abs(m.tg-m.p0)/100*T).toFixed(2)}s" begin="-${Math.max(0,(this._now()-m.t0)/1000).toFixed(2)}s" fill="freeze" calcMode="linear"`; }
+    const av=(at,k)=>tm?`<animate attributeName="${at}" from="${A[k]}" to="${B[k]}" ${tm}/>`:'';  // values are numbers built here, never config text
+    const open=pos>0.5||!!anim, glow=c=>neon?`style="filter:drop-shadow(0 0 3px ${c})"`:'';
+    let stars=''; if(night) [[30,30],[52,24],[80,36],[94,28],[40,50],[70,46]].forEach(([x,y],i)=>stars+=`<circle cx="${x}" cy="${y}" r=".9" fill="#fff" class="star" style="animation-delay:-${i*.4}s"/>`);
+    const rail={metal:'#5b6068',sport:'#FF2A2A'}[S.btn]||S.slatLine;
+    const arrow=moving?`<g class="arw"><path d="${dir==='opening'?'M60 88 l-7 -8 h14 Z':'M60 72 l-7 8 h14 Z'}" fill="${S.acc}" style="filter:drop-shadow(0 0 4px ${S.acc})"/></g>`:'';
+    return `<svg viewBox="0 0 120 140"><defs><linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sky[0]}"/><stop offset="1" stop-color="${sky[1]}"/></linearGradient>
+      <linearGradient id="pn" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="${gl?.35:.18}"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="${gl?.2:.08}"/></linearGradient>
+      <clipPath id="gl"><rect x="${ox}" y="${oy}" width="${ow}" height="${oh}"/></clipPath></defs>
+      <rect x="8" y="4" width="104" height="132" rx="${gl?10:4}" fill="none" stroke="${S.frame}" stroke-width="3" ${neon?`style="filter:drop-shadow(0 0 4px ${S.frame})"`:''}/>
+      <g clip-path="url(#gl)">
+        <rect x="${ox}" y="${oy}" width="${ow}" height="${oh}" fill="url(#sk)"/>${stars}
+        ${night?`<circle cx="84" cy="40" r="9" fill="#f1f3ff"/><circle cx="88" cy="37" r="8" fill="${sky[0]}"/>`:`<circle cx="84" cy="42" r="10" fill="#FFD84A" style="filter:drop-shadow(0 0 6px #FFC93C)"/>`}
+        <path d="M16 112 q22 -16 44 -4 q22 -14 44 0 V124 H16 Z" fill="${night?'#16224a':'#3d9a4a'}"/>
+        <polygon points="${cur.gap}" fill="${S.acc}" fill-opacity="${open?(gl?.18:.14):0}">${av('points','gap')}</polygon>
+      </g>
+      <rect x="${ox}" y="${oy}" width="${ow}" height="${oh}" fill="none" stroke="${S.frame}" stroke-width="1.2" opacity=".55"/>
+      <g class="${moving&&!anim?'mvg':''}">
+        <line x1="${ox}" y1="${oy+2}" x2="${cur.l}" y2="${cur.ty}" stroke="${S.frame}" stroke-width="1.6" stroke-linecap="round" opacity="${open?.9:0}">${av('x2','l')}${av('y2','ty')}</line>
+        <line x1="${ox+ow}" y1="${oy+2}" x2="${cur.r}" y2="${cur.ty}" stroke="${S.frame}" stroke-width="1.6" stroke-linecap="round" opacity="${open?.9:0}">${av('x2','r')}${av('y2','ty')}</line>
+        <polygon points="${cur.sash}" fill="${S.slat}" fill-opacity="${gl?.35:.5}" stroke="${S.frame}" stroke-width="3" stroke-linejoin="round" ${glow(S.frame)}>${av('points','sash')}</polygon>
+        <polygon points="${cur.top}" fill="${S.frame}" fill-opacity=".55">${av('points','top')}</polygon>
+        <polygon points="${cur.pane}" fill="url(#pn)" stroke="${S.slatLine}" stroke-width="${neon?.9:.7}" stroke-linejoin="round" ${glow(S.slatLine)}>${av('points','pane')}</polygon>
+        <line x1="${cur.g1x}" y1="${cur.g1y}" x2="${cur.g2x}" y2="${cur.g2y}" stroke="#fff" stroke-width="1.6" stroke-linecap="round" opacity=".45">${av('x1','g1x')}${av('y1','g1y')}${av('x2','g2x')}${av('y2','g2y')}</line>
+        <rect x="${cur.hx}" y="${cur.hy}" width="18" height="3.6" rx="1.8" fill="${S.acc}" ${glow(S.acc)}>${av('y','hy')}</rect>
+        <rect x="${ox+5}" y="${by-5}" width="${ow-10}" height="2.4" fill="${rail}" opacity=".9"/>
+      </g>
+      ${arrow}
+      <rect x="6" y="4" width="108" height="10" rx="3" fill="${gl?'#ffffff55':S.slat}" stroke="${S.frame}" stroke-width="1.5"/>
+      <rect x="4" y="124" width="112" height="6" rx="2" fill="${S.frame}" opacity=".8"/></svg>`;
+  }
 }
 if(!customElements.get(SSC_TAG)) customElements.define(SSC_TAG,SonoffShutterCard);
 window.customCards=window.customCards||[];
-if(!window.customCards.some(x=>x.type===SSC_TAG)) window.customCards.push({type:SSC_TAG,name:'Sonoff Shutter Card',preview:true,description:'Animated shutter card for time-based Sonoff / eWeLink relays (open/close/stop only): estimated position, stop at a percentage, 5 styles'});
+if(!window.customCards.some(x=>x.type===SSC_TAG)) window.customCards.push({type:SSC_TAG,name:'Sonoff Shutter Card',preview:true,description:'Animated shutter or tilt-window card for time-based Sonoff / eWeLink relays (open/close/stop only): estimated position, stop at a percentage, 5 styles'});
 console.info(`%c SONOFF-SHUTTER-CARD %c v${SSC_VERSION} `,'color:#020814;background:#00E5FF;font-weight:700','color:#00E5FF;background:#020814');
